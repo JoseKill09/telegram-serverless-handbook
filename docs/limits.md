@@ -9,7 +9,12 @@
 | Foreign keys | Not supported (throw at declaration) | Official docs |
 | Scheduled jobs / cron | **None** | Official docs (absence) — verified in practice |
 | npm packages at runtime | None | Official docs |
-| CPU / wall time per invocation | Not published | — |
+| CPU time per invocation | **≈ 3 s** (`CPU timer exceeded 3003ms`), measured with `tgcloud run` | Verified 2026-12-10 |
+| Wall time per invocation | Not published | — |
+| `fetch` response body | 30 MB works, 35 MB → `response body too large`; read only via `text()`/`json()` (binary is corrupted) | Verified 2026-12-10 |
+| WebAssembly | `validate()` only; compiling/instantiating is blocked | Verified 2026-12-10 |
+| `WebAssembly.Memory` | Grows to ≥ 256 MiB (higher not tried) | Verified 2026-12-10 |
+| `eval` / `new Function` / dynamic `import()` | Disabled | Verified 2026-12-10 |
 | Requests per second | Not published | — |
 | Database size | Not published | — |
 | Mini App hosting | Static files only; `/api/` reserved | Official docs |
