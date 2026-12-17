@@ -7,7 +7,10 @@
 | `fetch` response | 30 MiB (31,457,280 B) total, checked up front via `Content-Length`; streaming does not raise it. Use `Range` for bigger files | Verified 2026-12-10 |
 | Batch insert | SQLite variable limit (rows × columns) | Official docs |
 | Foreign keys | Not supported (throw at declaration) | Official docs |
-| Scheduled jobs / cron | **None** | Official docs (absence) — verified in practice |
+| Scheduled jobs / cron | **Available since CLI 0.3.0**: 5-field UTC cron in `tgcloud.jsonc`, ticks start 12.0 s after the minute | Verified 2026-12-17 — [tasks.md](tasks.md) |
+| Background tasks | 10 enqueues per run, 32,768-byte JSON object input, horizon 86,400 s, 5 concurrent, ≈ 30 s wall, ≈ 3 s CPU, no pending-queue cap found up to 2,421 | Verified 2026-12-17 (CLI 0.3.0) — [tasks.md](tasks.md) |
+| `cache` / `kv` | value ≤ 65,536 bytes JSON, key ≤ 128 chars, ttl 1…2,592,000 s, `getMany` ≤ 100; consistent reads ≈ 100 then `RATE_LIMITED`; 48 MB written without hitting a cap | Verified 2026-12-17 (CLI 0.3.0) — [tasks.md](tasks.md) |
+| `tgcloud run` rate | `Too many requests: retry after N` after hundreds of calls | Verified 2026-12-17 |
 | npm packages at runtime | None | Official docs |
 | CPU time per invocation | **≈ 3 s** (`CPU timer exceeded 3003ms`), measured with `tgcloud run` | Verified 2026-12-10 |
 | Wall time per invocation | **≈ 30 s under `tgcloud run`** (26 s OK, 30 s → HTTP 500). Deployed limit ❓ not measured (endpoints need `initData`) | Verified 2026-12-10 |
@@ -28,6 +31,6 @@
 
 ## Things that would help (wish list)
 
-- Scheduled handlers (cron-like).
+- Cancelling / draining queued tasks and seeing task failures (today `tgcloud tasks` shows only pending/running counts).
 - A documented deploy API (today: [`management-api.md`](management-api.md) is reverse-engineered).
 - Published execution limits.

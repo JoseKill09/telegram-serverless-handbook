@@ -16,11 +16,11 @@ Tested in real bots in production on Telegram Serverless (CLI 0.2.0, November 20
 - If your code messages the owner, swap `OWNER_ID` for a fake value during tests and restore it before deploying.
 - Test isolation between users explicitly: user B must not see or modify user A's data.
 
-## No cron
+## Housekeeping and "later" work
 
-- Housekeeping (delete old history, expired states) runs **opportunistically**: e.g. `if (Math.random() < 0.05) await housekeeping()` at the end of a frequent handler.
+- Since CLI 0.3.0 there are real [background tasks and cron schedules](tasks.md): a schedule such as `"0 3 * * *"` (UTC, 5 fields) can run housekeeping, and `tasks.enqueue(name, input, { delay })` covers reminders up to 24 h ahead (longer reminders: re-enqueue from a daily schedule). Keep each task under ≈ 30 s wall / 3 s CPU and the input under 32 KB.
+- On older CLIs, housekeeping runs **opportunistically**: e.g. `if (Math.random() < 0.05) await housekeeping()` at the end of a frequent handler.
 - Time-window rules (only between 22:00 and 08:00, weekdays…) are evaluated when the update arrives, using the user's time zone with `Intl.DateTimeFormat(…, { timeZone })`.
-- Anything that must happen *later* (reminders, digests) has no clean solution yet: you need an external trigger or user activity.
 
 ## Conversations in a private chat
 

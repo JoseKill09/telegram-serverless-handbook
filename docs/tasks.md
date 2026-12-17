@@ -1,0 +1,83 @@
+# Background tasks, schedules, `cache` and `kv` (CLI 0.3.0)
+
+Measured on 2026-12-17 with `@tgcloud/cli@0.3.0` against a throw-away test bot. Status: ✅ verified on a real bot · 🔎 read in `--help` / SDK text · ❓ not concluded. Official page: <https://core.telegram.org/bots/serverless>.
+
+## What it is
+
+- A task is a module `tgcloud/tasks/<name>.js` with `export default async function (input, ctx)`. File names must be identifiers (same rule as endpoints).
+- `import { tasks } from 'sdk'` then `await tasks.enqueue('name', { ...input }, { delay: 30 })` (or `{ at: <unix seconds> }`). It returns `undefined` ✅.
+- A schedule is an entry in `tgcloud.jsonc`: `"schedules": { "tick": { "task": "name", "cron": "* * * * *", "input": {}, "enabled": true } }`. `enabled` defaults to `true` ✅.
+- `tgcloud tasks` shows `Queue: pending N running N` and the schedules, with `next: HH:MM UTC` for enabled ones ✅. `tgcloud status` adds `Tasks: N pending, N running`.
+- `ctx.task` = `{ name, enqueued_at, run_at }` (**Unix seconds**), plus `schedule: { name, time }` when it comes from a schedule ✅.
+- **A task must be deployed before it can be enqueued**: with a local-only file, `tasks.enqueue` fails with `TaskError` `TASK_NOT_FOUND` — `Task module not found: tasks/lab_log` (`parameters: { task: 'lab_log' }`) even under `tgcloud run`. Deploy it with `tgcloud push tgcloud/tasks/<name>.js` ✅.
+- `tgcloud run tasks/<name> '{…}'` (or a bare name) runs the local task without deploying; `ctx` arrives as `{}` ✅.
+- Enqueueing works from an endpoint, from a `lib/` module and from another task (chains: the next link starts 0–1 s after the previous one ends) ✅. A task already accepted still runs when the code that enqueued it throws afterwards ✅. Inside a **deployed** Mini App endpoint: ❓ (needs real `initData`).
+
+## Measured limits
+
+| Limit | Value | Literal error |
+|---|---|---|
+| Enqueues per module run | **10** ✅ | `TaskError` `LIMIT_EXCEEDED`, "Too many tasks enqueued from one module run", `parameters: { limit: 'task_enqueues_per_run', max: 10 }` |
+| Task input | **32,768 bytes** of UTF-8 JSON (`é` counts 2) ✅ | `LIMIT_EXCEEDED`, "Task input is too large", `{ limit: 'task_input_size', max: 32768 }` |
+| Input type | must be a JSON **object** ✅ | `TypeError: tasks.enqueue: input must be a JSON object` (null, string and array fail) |
+| `delay` / `at` horizon | **86,400 s** ✅ (86,400 passes) | `LIMIT_EXCEEDED`, "The scheduling horizon is 86400 seconds", `{ limit: 'task_delay', max: 86400 }` (same for `at`) |
+| Bad `delay` | integer ≥ 0 | `TypeError: tasks.enqueue: delay must be a non-negative integer (seconds)` (negative, 1.5, `"5"`) |
+| Both options | | `TypeError: tasks.enqueue: pass either delay or at, not both` |
+| Unknown option | | `TypeError: tasks.enqueue: unknown option 'foo' (expected delay or at)` |
+| Pending queue | **no cap found up to 2,421 pending** ✅/❓ | there is no command to cancel or drain tasks, so I stopped there |
+| Concurrency | **5 tasks at once**, any modules ✅; the rest wait for a slot (~1.8 s polling gap) | — |
+| Wall time per task | **≈ 30 s** ✅ (29.3 s of awaits completed, the next step was killed) | killed silently: no error, no trace |
+| CPU per task | **≈ 3 s** ✅ (2·10⁹ plain loop iterations ≈ 2.4 s pass; 3·10⁹ die) — same as `run` | `run` shows `Terminated: CPU timer exceeded 3257ms` |
+| Memory | 600 MiB of `Uint8Array` OK ✅ | — |
+| Bot API calls | 300 `getMe` in ~10 s per task; 4 tasks × 300 in parallel passed ✅ | no cap found. Two isolated tasks (stopped at 20 and 160 calls) were killed silently while other `run`s were hammering the API: cause ❓ |
+| `tgcloud run` itself | rate limited after hundreds of calls ✅ | `Too many requests: retry after 7` |
+
+A task that throws leaves **no visible trace**: `tgcloud tasks` only has `pending`/`running` counters (no failure count, no log). Write progress markers to `kv` if you need to know ✅. "At most once, no retries" is the official text; I could not verify it independently ❓.
+
+## Start latency ✅
+
+| Case | Measured |
+|---|---|
+| `delay: 0` | starts 10–56 ms after `enqueue` |
+| `delay: 60` | 60.78 s after `enqueue` (≈ +0.8 s over `run_at`; resolution is about 1 s) |
+| `at` = now + 5 | 5.77 s (+1.0 s over `at`) |
+| `at` in the past | accepted, starts at once (35 ms); `ctx.task.run_at` is the enqueue time, not the requested `at` |
+| Schedule tick | exactly **12.0 s after the minute** (12.007–12.019 s over 14 ticks), no tick lost |
+| Schedule tick while the 5 task slots are busy and tasks are queued | still ran at +12 s (2 minutes in a row) ✅; separate pool or priority ❓ |
+| `enabled: false` | never ran ✅ |
+
+## Cron validation (by `push`) ✅
+
+- **Accepted:** `* * * * *`, `*/5`, `1-5`, lists `0,30`, mixed `1,5-10/2`, `0/5`, `*/60`, `00`, `7` and `0` as Sunday, `MON`, `JAN`, `mon-fri` (lower case too), `1,7` in day-of-week, `59 23 31 12 6`.
+- **Rejected with `Error: cron does not parse or never fires (field: schedules.<name>.cron)`:** `*/0`, `1-5/0`, minute 60, hour 24, day 0 or 32, month 0 or 13, weekday 8, `-1`, inverted range `5-1`, `?`, `L`, `#`, `W`, `*/5-10`, `0x5`, `1.5`, leading or trailing comma, and impossible dates (`0 0 31 2 *`, `0 0 30 2 *`, `0 0 31 4 *`).
+- **Rejected for field count** (`Error: tgcloud.jsonc: "schedules.<name>.cron" must have 5 fields (minute hour day-of-month month day-of-week; UTC) — got 1: "@daily"`): `@daily`, `@hourly`, `@every 5m`, 4 fields, 6 fields (seconds). An empty cron: `… must be a cron expression, e.g. "0 6 * * *"`.
+- Validation also runs when `enabled` is `false`.
+- Schedule names: `lab_tick`, `bad-name`, 64 chars OK; `Bad Name`, empty and 65 chars → `Error: Invalid schedule name (field: schedules.<name>)`.
+- A schedule whose task file is missing is refused **by the CLI before deploying**: `Error: tgcloud.jsonc: schedule "x" runs the task "no_such_task", but tgcloud/tasks/no_such_task.js does not exist.`
+
+## `push`, `pull`, `fetch` and schedules ✅
+
+- `tgcloud push <files…>` only sends those files: schedules are **not** deployed and **not** removed. A plain `tgcloud push` also syncs `tgcloud.jsonc` schedules and deletes cloud schedules that are missing from it (`- schedule x — deleted`). `tgcloud.jsonc` itself cannot be passed as a file (`not in a deployed module directory`).
+- A plain `push` also deletes cloud modules that are absent locally: `25 modules will be deleted in the cloud (absent locally).` Task modules are deleted even while tasks for them are pending.
+- Schedules are only managed when `tgcloud.jsonc` has a `"schedules"` key: `{}` leaves existing ones alone, `{ "schedules": {} }` removes them all.
+- `tgcloud fetch` brings `tasks/` into the snapshot and writes `.tgcloud/schedules.json`. `tgcloud pull` writes `tgcloud/tasks/*.js` too, but imports the schedules into `tgcloud.jsonc` **only if that file already exists** (`✓ tgcloud.jsonc — schedules imported (2)`); without it, `status` warns about "deployed schedules that this project does not manage" and `pull` does not create the file.
+
+## `cache` and `kv` (measured) ✅
+
+Same limits for both stores:
+
+| Item | Result |
+|---|---|
+| Value | JSON text up to **65,536 bytes** (65,537 fails): `LIMIT_EXCEEDED` "value is too large" `{ limit: 'value_size', max: 65536 }` |
+| Key | 1–128 chars of `A-Za-z0-9_-.:/`; 129 → `LIMIT_EXCEEDED` "Key must be at most 128 chars" `{ limit: 'key_size', max: 128 }`; empty or other chars → `INVALID_REQUEST` "Key must be 1-128 chars of A-Za-z0-9 and _ - . : /" |
+| ttl | 1…2,592,000 s; 2,592,001 → `LIMIT_EXCEEDED` "ttl must not exceed 30 days" `{ limit: 'ttl', max: 2592000 }`; 0 → `TypeError: kv.set: ttl must be a positive integer number of seconds` |
+| `getMany` | 100 keys; 101 → `LIMIT_EXCEEDED` "Too many keys in one get" `{ limit: 'keys_per_get', max: 100 }` |
+| Bad values | `null` → `TypeError: kv.set: value must not be null or undefined`; `Uint8Array` → `TypeError: kv.set: value is binary data, which is not supported; use a base64 string` |
+| Latency (inside `run`) | `get`/`set`/`incr` median 1 ms (max 2–3 ms); `kv.get(…, { consistent: true })` median 2 ms |
+| Write speed | 1,000 sequential `set` in 1.27 s (kv) / 1.29 s (cache) |
+| Rate limit | `consistent: true` reads: 101 succeed, then `RATE_LIMITED` "Rate limit exceeded: retry after 1" `{ retry_after: 1 }`. `kv.list`: 30 calls, then the same error (a second burst a few seconds later only got 8) |
+| Volume | 800 × 60 KB (48 MB) written and deleted in each store with no error; the `kv_storage` ceiling was **not reached** ❓ |
+
+## Not tested
+
+Handler (deployed) wall/CPU limits; `tasks.enqueue` in a deployed Mini App endpoint; the "skip the tick if the previous run is still going" rule (a task dies at 30 s, shorter than the 1-minute minimum interval); task logs (no command exists); the pending-queue ceiling beyond 2,421; the `kv_storage` ceiling beyond 48 MB.

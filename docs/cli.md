@@ -1,6 +1,6 @@
 # The `tgcloud` CLI in practice
 
-Package `@tgcloud/cli` (observed: **0.2.0**). Official reference: <https://core.telegram.org/bots/serverless.md#command-line-interface>.
+Package `@tgcloud/cli` (observed: **0.2.0**, then **0.3.0** on 2026-12-17). Official reference: <https://core.telegram.org/bots/serverless.md#command-line-interface>.
 
 ## Installing and running
 
@@ -81,3 +81,11 @@ Schema out of sync — 4 changes:
 ## Revisions and concurrency
 
 Every deploy bumps a revision. `push` sends the revision you last synced; if the cloud moved ahead, it refuses. `fetch` / `pull` resync; `push --force` overwrites.
+
+## New in 0.3.0 (tasks and schedules)
+
+- New command `tgcloud tasks` (queue counts, schedules, next run). New directory `tgcloud/tasks/` and `tgcloud.jsonc` `schedules`. `run <module>` also searches `tasks/`. `tgcloud upgrade` moves a pre-0.2.0 layout into `tgcloud/`. Details and limits: [tasks.md](tasks.md).
+- `push [files…]` narrows what is sent; schedules are only synced by a plain `push`. A plain `push` deletes cloud modules absent locally.
+- `fetch` writes `.tgcloud/schedules.json`; `pull` imports schedules only into an existing `tgcloud.jsonc`.
+- The management endpoint behind `run` is rate limited: `Too many requests: retry after N`. Tasks can be enqueued only for modules that are deployed, even from `tgcloud run`.
+- Occasionally a `run` ends with a bare Node crash footer or `HTTP 500` when the isolate is killed (wall/CPU); simply retry.

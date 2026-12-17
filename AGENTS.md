@@ -26,7 +26,7 @@ Never ask for the Bot API token, passwords or anything else. Never print the tok
 - Handler: `export default async function (payload, ctx)`; endpoint: `export default async function (input, ctx)` with the verified user in `ctx.initData.user`.
 - Every DB call is `await`ed. No foreign keys. Drops only via `.deprecated()` + `migrate`.
 - **Deploying (`push`) never changes the database. Run `migrate` after schema changes.**
-- No cron / scheduled jobs. Do periodic work opportunistically inside handlers.
+- Since CLI 0.3.0 there are background tasks (`tgcloud/tasks/<name>.js`, `tasks.enqueue`) and cron schedules in `tgcloud.jsonc`; see [`docs/tasks.md`](docs/tasks.md) for the measured limits (10 enqueues per run, 32 KB input, 24 h horizon, 5 concurrent, ~30 s wall, ~3 s CPU). A task must be pushed before it can be enqueued.
 
 ## Working without a human at the keyboard
 

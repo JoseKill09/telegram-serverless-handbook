@@ -65,7 +65,7 @@ Typed arrays (`Uint8Array`, `ArrayBuffer`) and `WebAssembly.Memory` reached 1 Gi
 
 ## Key-value stores (from the bundled SDK guide)
 
-🔎 Not tested here. The SDK guide shipped in `.tgcloud/capabilities.json` documents `import { cache, kv } from 'sdk'`: `cache` is volatile, `kv` persistent; values ≤ 64 KB, keys ≤ 128 chars, ttl up to 30 days, `list({ limit })` ≤ 1000, errors `LIMIT_EXCEEDED` / `RATE_LIMITED`. It also documents `api.getFileStream(file_id)` (`{ file, body, bytes() }`).
+✅ Limits and errors were measured on 2026-12-17 with CLI 0.3.0: see [tasks.md](tasks.md#cache-and-kv-measured). 🔎 The rest below is the SDK guide's own text. The SDK guide shipped in `.tgcloud/capabilities.json` documents `import { cache, kv } from 'sdk'`: `cache` is volatile, `kv` persistent; values ≤ 64 KB, keys ≤ 128 chars, ttl up to 30 days, `list({ limit })` ≤ 1000, errors `LIMIT_EXCEEDED` / `RATE_LIMITED`. It also documents `api.getFileStream(file_id)` (`{ file, body, bytes() }`).
 
 ## Still unverified
 

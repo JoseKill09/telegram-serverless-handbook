@@ -29,6 +29,7 @@ Either way, **regenerate the Serverless access token in @BotFather when you are 
 | [`docs/rich-messages.md`](docs/rich-messages.md) | Rich Messages cheat sheet: every tag, buttons, limits, gotchas, fallback code |
 | [`docs/mini-apps.md`](docs/mini-apps.md) | Hosting a Mini App and calling endpoints |
 | [`docs/patterns.md`](docs/patterns.md) | Multi-user bots, testing without breaking real data, life without cron… |
+| [`docs/tasks.md`](docs/tasks.md) | Background tasks, cron schedules, `cache` and `kv`: measured limits and exact errors (CLI 0.3.0) |
 | [`docs/limits.md`](docs/limits.md) | Known limits and missing features |
 | [`DISCOVERIES.md`](DISCOVERIES.md) | Log of findings, each with date, CLI version and how it was verified |
 
