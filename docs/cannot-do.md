@@ -4,7 +4,7 @@ Audience: an AI agent that is about to build a Telegram Serverless bot from a us
 
 Status legend: ✅ measured on a real test bot (the linked handbook page has the numbers and the literal errors) · 🔎 read in the official documentation or in the files the CLI downloads (`.tgcloud/capabilities.json`, the SDK guide) but not measured here · ❓ not verified (see the last section: never promise it).
 
-Official page: <https://core.telegram.org/bots/serverless.md>. Measurements: CLI 0.2.0 (2026-12-10) and CLI 0.3.0 (2026-12-17, which re-checked the 0.2.0 numbers; only memory changed). Limits can change: when in doubt, re-check with `tgcloud run` on the user's test bot.
+Official page: <https://core.telegram.org/bots/serverless.md>. Measurements: CLI 0.2.0 (published 2026-10-06; measured 2026-12-10) and CLI 0.3.0 (published 2026-12-08; measured 2026-12-17, which re-checked the 0.2.0 numbers; only memory changed). Limits can change: when in doubt, re-check with `tgcloud run` on the user's test bot.
 
 ## Quick answer table
 

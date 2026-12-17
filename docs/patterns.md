@@ -1,6 +1,6 @@
 # Patterns that work
 
-Tested in real bots in production on Telegram Serverless (CLI 0.2.0, November 2026).
+Tested in real bots in production on Telegram Serverless (CLI 0.2.0, published 2026-10-06; tested in November 2026).
 
 ## Multi-user bots (each user has a private space)
 

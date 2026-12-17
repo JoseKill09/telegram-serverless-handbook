@@ -1,6 +1,6 @@
 # The `tgcloud` CLI in practice
 
-Package `@tgcloud/cli` (observed: **0.2.0**, then **0.3.0** on 2026-12-17). Official reference: <https://core.telegram.org/bots/serverless.md#command-line-interface>.
+Package `@tgcloud/cli`. Versions covered here (publication dates from the npm registry): **0.2.0**, published 2026-10-06 (Mini App hosting, endpoints, `tgcloud.jsonc`, the `tgcloud/` folder), and **0.3.0**, published 2026-12-08 (background tasks, schedules, `cache` and `kv`, the `tasks` command). Measurements with 0.2.0 were made between 2026-11-17 and 2026-12-10; with 0.3.0 on 2026-12-17. Official reference: <https://core.telegram.org/bots/serverless.md#command-line-interface>.
 
 ## Installing and running
 

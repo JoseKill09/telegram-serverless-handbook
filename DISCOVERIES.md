@@ -1,6 +1,7 @@
 # Discoveries log
 
 Findings that the official documentation does not state (or states differently). Newest first.
+**Date** = when it was measured; **CLI** = the version used (`0.2.0` was published on 2026-10-06, `0.3.0` on 2026-12-08).
 **Status:** ✅ verified on a real bot · 🔎 read in the CLI source · ❓ unverified inference.
 
 | Date | CLI | Status | Finding | Details |
