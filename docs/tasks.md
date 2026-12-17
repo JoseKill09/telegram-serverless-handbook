@@ -1,6 +1,6 @@
 # Background tasks, schedules, `cache` and `kv` (CLI 0.3.0)
 
-Measured on 2026-12-17 with `@tgcloud/cli@0.3.0` against a throw-away test bot. Status: ✅ verified on a real bot · 🔎 read in `--help` / SDK text · ❓ not concluded. Official page: <https://core.telegram.org/bots/serverless>.
+Measured on 2026-12-17 with `@tgcloud/cli@0.3.0` against a throw-away test bot. Status: ✅ verified on a real bot · 🔎 read in `--help` / SDK text · ❓ not concluded. Sections without a mark are ✅ unless a row says otherwise. Official page: <https://core.telegram.org/bots/serverless>.
 
 ## What it is
 
@@ -29,12 +29,16 @@ Measured on 2026-12-17 with `@tgcloud/cli@0.3.0` against a throw-away test bot. 
 | Wall time per task | **≈ 30 s** ✅ (29.3 s of awaits completed, the next step was killed) | killed silently: no error, no trace |
 | CPU per task | **≈ 3 s** ✅ (2·10⁹ plain loop iterations ≈ 2.4 s pass; 3·10⁹ die) — same as `run` | `run` shows `Terminated: CPU timer exceeded 3257ms` |
 | Memory | 600 MiB of `Uint8Array` OK ✅ | — |
-| Bot API calls | 300 `getMe` in ~10 s per task; 4 tasks × 300 in parallel passed ✅ | no cap found. Two isolated tasks (stopped at 20 and 160 calls) were killed silently while other `run`s were hammering the API: cause ❓ |
+| Bot API calls | **No call-count cap, but a loop of many sequential Bot API calls can be killed silently at a random point** ✅ (2026-12-17, second batch). In isolation (sequential `getMe`, nothing else running): ≤ 20 calls 10/10 finished; 160 calls in tasks 10/10 but in `run` 2/3; 150 calls 1/4; 100-call tasks 3/10; loops planned for ≥ 400 calls finished 1/14 (13 died after 10–586 calls, 1–30 s; one of them simply hit the 30 s wall). `getMyCommands` ×600 died 3/3. Controls: `fetch` ×150 (26–28 s), `kv.get` ×1500 and `db` ×2000 survived 6/6. Burning 1.9 s of CPU first changed nothing. No error is thrown and nothing is retried; cause ❓ | silent, no trace (markers in `kv` stay at the last value) |
 | `tgcloud run` itself | rate limited after hundreds of calls ✅ | `Too many requests: retry after 7` |
 
-A task that throws leaves **no visible trace**: `tgcloud tasks` only has `pending`/`running` counters (no failure count, no log). Write progress markers to `kv` if you need to know ✅. "At most once, no retries" is the official text; I could not verify it independently ❓.
+A task that throws leaves **no visible trace**: `tgcloud tasks` only has `pending`/`running` counters (no failure count, no log). Write progress markers to `kv` if you need to know ✅.
 
-## Start latency ✅
+### No retries ✅ (measured 2026-12-17, CLI 0.3.0)
+
+Four deployed tasks each incremented a `kv` counter and then (a) threw an `Error`, (b) was killed by wall time (12 × 5 s of `fetch`), (c) was killed by CPU (6·10⁹ loop), (d) finished normally. Each task was enqueued **once** and the counters were read again after 35 s, 2.6 min, 7 min and **71 min**: every counter stayed at **1** (the "finished" markers of (b) and (c) never appeared). So a task that throws, runs over 30 s wall or over 3 s CPU is **not retried**; it is simply gone ("at most once", as the official page says). The tasks killed in the Bot API series were not retried either (their progress markers stayed frozen at the last value for the rest of the session). Consequence: design every task so that it can be re-enqueued by something else (a schedule, the next update) and keep a `kv`/DB marker saying what is already done.
+
+## Start latency
 
 | Case | Measured |
 |---|---|
@@ -46,7 +50,7 @@ A task that throws leaves **no visible trace**: `tgcloud tasks` only has `pendin
 | Schedule tick while the 5 task slots are busy and tasks are queued | still ran at +12 s (2 minutes in a row) ✅; separate pool or priority ❓ |
 | `enabled: false` | never ran ✅ |
 
-## Cron validation (by `push`) ✅
+## Cron validation (by `push`)
 
 - **Accepted:** `* * * * *`, `*/5`, `1-5`, lists `0,30`, mixed `1,5-10/2`, `0/5`, `*/60`, `00`, `7` and `0` as Sunday, `MON`, `JAN`, `mon-fri` (lower case too), `1,7` in day-of-week, `59 23 31 12 6`.
 - **Rejected with `Error: cron does not parse or never fires (field: schedules.<name>.cron)`:** `*/0`, `1-5/0`, minute 60, hour 24, day 0 or 32, month 0 or 13, weekday 8, `-1`, inverted range `5-1`, `?`, `L`, `#`, `W`, `*/5-10`, `0x5`, `1.5`, leading or trailing comma, and impossible dates (`0 0 31 2 *`, `0 0 30 2 *`, `0 0 31 4 *`).
@@ -55,14 +59,14 @@ A task that throws leaves **no visible trace**: `tgcloud tasks` only has `pendin
 - Schedule names: `lab_tick`, `bad-name`, 64 chars OK; `Bad Name`, empty and 65 chars → `Error: Invalid schedule name (field: schedules.<name>)`.
 - A schedule whose task file is missing is refused **by the CLI before deploying**: `Error: tgcloud.jsonc: schedule "x" runs the task "no_such_task", but tgcloud/tasks/no_such_task.js does not exist.`
 
-## `push`, `pull`, `fetch` and schedules ✅
+## `push`, `pull`, `fetch` and schedules
 
 - `tgcloud push <files…>` only sends those files: schedules are **not** deployed and **not** removed. A plain `tgcloud push` also syncs `tgcloud.jsonc` schedules and deletes cloud schedules that are missing from it (`- schedule x — deleted`). `tgcloud.jsonc` itself cannot be passed as a file (`not in a deployed module directory`).
 - A plain `push` also deletes cloud modules that are absent locally: `25 modules will be deleted in the cloud (absent locally).` Task modules are deleted even while tasks for them are pending.
 - Schedules are only managed when `tgcloud.jsonc` has a `"schedules"` key: `{}` leaves existing ones alone, `{ "schedules": {} }` removes them all.
 - `tgcloud fetch` brings `tasks/` into the snapshot and writes `.tgcloud/schedules.json`. `tgcloud pull` writes `tgcloud/tasks/*.js` too, but imports the schedules into `tgcloud.jsonc` **only if that file already exists** (`✓ tgcloud.jsonc — schedules imported (2)`); without it, `status` warns about "deployed schedules that this project does not manage" and `pull` does not create the file.
 
-## `cache` and `kv` (measured) ✅
+## `cache` and `kv` (measured)
 
 Same limits for both stores:
 
@@ -76,8 +80,8 @@ Same limits for both stores:
 | Latency (inside `run`) | `get`/`set`/`incr` median 1 ms (max 2–3 ms); `kv.get(…, { consistent: true })` median 2 ms |
 | Write speed | 1,000 sequential `set` in 1.27 s (kv) / 1.29 s (cache) |
 | Rate limit | `consistent: true` reads: 101 succeed, then `RATE_LIMITED` "Rate limit exceeded: retry after 1" `{ retry_after: 1 }`. `kv.list`: 30 calls, then the same error (a second burst a few seconds later only got 8) |
-| Volume | 800 × 60 KB (48 MB) written and deleted in each store with no error; the `kv_storage` ceiling was **not reached** ❓ |
+| Volume | `cache` and `kv`: 800 × 60 KB (48 MB) written and deleted in each store with no error. A second run on `kv` went to ≈ 515 MiB (9,000 × 60 KB) with no `LIMIT_EXCEEDED`: the `kv_storage` ceiling was **not found** ❓ |
 
 ## Not tested
 
-Handler (deployed) wall/CPU limits; `tasks.enqueue` in a deployed Mini App endpoint; the "skip the tick if the previous run is still going" rule (a task dies at 30 s, shorter than the 1-minute minimum interval); task logs (no command exists); the pending-queue ceiling beyond 2,421; the `kv_storage` ceiling beyond 48 MB.
+Handler (deployed) wall/CPU limits; `tasks.enqueue` in a deployed Mini App endpoint; the "skip the tick if the previous run is still going" rule (a task dies at 30 s, shorter than the 1-minute minimum interval); task logs (no command exists); the pending-queue ceiling beyond 2,421; the `kv_storage` ceiling beyond ≈ 515 MiB (9,000 values of 60 KB were written with no error, see [limits.md](limits.md)); the cause of the silent kills in long loops of Bot API calls ([bot-api.md](bot-api.md#silent-kills-in-loops-of-bot-api-calls-important)).

@@ -30,3 +30,38 @@ The platform manages the webhook. `allowed_updates` = the handler files you depl
 - `api.getMe()`, `api.getChatMenuButton({})` and `api.getMyCommands({})` work through the `api` proxy.
 - **`api.getWebhookInfo()` is restricted** ("Method getWebhookInfo is restricted"): the cloud owns the webhook. Use the CLI instead: `tgcloud webhook` prints the webhook URL, the allowed updates, the **pending update count** and whether it is in sync with the deployed handlers.
 
+
+## Which methods exist, which are blocked (measured 2026-12-17, CLI 0.3.0)
+
+✅ Every call below was made through `tgcloud run` with a fictional chat (`chat_id: 1`) or fake IDs, on the throw-away test bot. "Chat not found" means the method exists and was parsed; the platform did not stop it.
+
+| Result | Methods |
+|---|---|
+| **Works** (real answer) | `getMe`, `getMyCommands`, `getMyName`, `getMyDefaultAdministratorRights`, `getForumTopicIconStickers`, `getAvailableGifts`, `getStarTransactions` (`{ transactions: [] }`), `createInvoiceLink` (Stars, `currency: 'XTR'`; needs no chat: returns a `https://t.me/$…` link) |
+| `400 Bad Request: chat not found` (exists; needs a real chat) | `sendMessage`, `sendPhoto`, `sendDocument`, `sendMediaGroup`, `sendVideo`, `sendAudio`, `sendVoice`, `sendSticker`, `sendLocation`, `sendDice`, `sendPoll`, `sendInvoice`, `sendRichMessage`, `sendChatAction`, `editMessageText`, `deleteMessage`, `setMessageReaction`, `forwardMessage`, `copyMessage`, `pinChatMessage`, `getChat`, `getChatMember`, `getChatMemberCount`, `banChatMember`, `unbanChatMember`, `restrictChatMember`, `createForumTopic`, `leaveChat`, `setChatTitle`, `exportChatInviteLink`, `setMyCommands` (with `scope: { type: 'chat', chat_id }`) |
+| Other `400` (exists; needs real IDs) | `answerCallbackQuery` and `answerPreCheckoutQuery`: `query is too old and response timeout expired or query ID is invalid`; `answerInlineQuery`: `USER_BOT_INVALID` (fake `inline_query_id`); `answerShippingQuery`: `there must be at least one shipping option`; `getFile`: `invalid file_id`; `getUserProfilePhotos`: `user not found`; `getBusinessConnection`: `business connection not found` |
+| **Blocked: `403 Method X is restricted`** | `getUpdates`, `setWebhook`, `getWebhookInfo` (the cloud owns the webhook). Not tried on purpose: `deleteWebhook`, `logOut`, `close` |
+| Unknown method | `404 Not Found` (e.g. `api.labNoSuchMethod()`); the `api` proxy forwards any name, so a typo only fails at run time |
+
+Errors arrive as `BotApiError` with `.code` and `.description` (e.g. `400` and `Bad Request: chat not found`). A single fixed 50-method sequence in one `run` ended with `HTTP 500` (the silent-kill hazard below); run such probes in groups of ~10.
+
+Update types a handler file can be named after (`.tgcloud/capabilities.json`, `allowed_names`): all 23 classic ones (`message`, `edited_message`, `channel_post`, `edited_channel_post`, `business_connection`, `business_message`, `edited_business_message`, `deleted_business_messages`, `message_reaction`, `message_reaction_count`, `inline_query`, `chosen_inline_result`, `callback_query`, `shipping_query`, `pre_checkout_query`, `purchased_paid_media`, `poll`, `poll_answer`, `my_chat_member`, `chat_member`, `chat_join_request`, `chat_boost`, `removed_chat_boost`) plus `stopped_message_generation`, `widget_query`, `shared_widget_query`, `guest_message`, `subscription` and `managed_bot`. No classic update type is missing from that list (compared with the Bot API list known when this was written ❓).
+
+## Sending files and the bandwidth quota
+
+✅ Measured 2026-12-17 with `api.sendDocument({ chat_id: 1, document: new InputFile(bytes, …) })` (bytes in memory, fictional chat; `chat not found` therefore means the size checks passed; a 49 MiB call took ≈ 0.9 s, which suggests the bytes are sent before the chat is checked ❓):
+
+| Size (one file) | Result |
+|---|---|
+| 5, 11, 40, 49, 49.9, 49.99 MiB (11 MiB also as `sendPhoto`) | reaches Telegram: `400 chat not found` (no 10 MB photo error appears before the chat check) |
+| exactly 50 MiB | `413 Request Entity Too Large` (from Telegram, 0.4 s) |
+| 49.998–49.999 MiB | `Upload: bytes limit exceeded` (13–16 ms, refused inside the platform) |
+| 50 MiB + 1 byte, 51 MiB | `Upload: offset/size out of bounds` (≈ 0.4 s) |
+| after ~230–290 MiB sent within a few minutes | `botapi: upload bandwidth limit exceeded` (≈ 0.3 s). A 1 MiB upload still passes; **the quota refills: 12 minutes later 1 + 40 + 40 MiB passed** |
+| a 7th file of 40 MiB in the same invocation (after six) | `Upload: bytes limit exceeded` in 10 ms (❓ whether this is a per-invocation total of ≈ 256 MiB) |
+
+Practical limit for a bot: one file **≤ 49.9 MiB**, and a few hundred MiB per quarter-hour at most. A real chat was **not** used: whether `sendDocument` with a URL string makes Telegram download it is still ❓.
+
+## Silent kills in loops of Bot API calls (important)
+
+✅ A sequence of many sequential `api.*` calls (`getMe`, `getMyCommands`) can be **killed silently at a random point**: no exception is thrown, a task leaves no trace and `tgcloud run` ends with `Invalid response from server (not JSON). HTTP 500`. Survival measured in isolation: ≤ 20 calls 10/10, 160 calls mostly (tasks 10/10, `run` 2/3, another series 1/4), 100-call tasks 3/10, loops of ≥ 400 calls 1/14. The same loop with `fetch` (150 requests, 28 s), `kv.get` (1,500) or `db` queries (2,000) survived 6/6, a CPU burn beforehand changed nothing, and progress markers in `kv` (every call or every 10) show the kill lands anywhere between the 10th and the 586th call. Cause ❓ (not the 3 s CPU limit, not the 30 s wall, not Bot API errors: none was thrown). Rules until proven otherwise: keep Bot API calls per invocation small (a handful is the normal case), write a progress marker before each batch, make each step idempotent and resumable, and never assume a task that sends N messages finished.
