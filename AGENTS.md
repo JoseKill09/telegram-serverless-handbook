@@ -26,17 +26,21 @@ Never ask for the Bot API token, passwords or anything else. Never print the tok
 - Handler: `export default async function (payload, ctx)`; endpoint: `export default async function (input, ctx)` with the verified user in `ctx.initData.user`.
 - Every DB call is `await`ed. No foreign keys. Drops only via `.deprecated()` + `migrate`.
 - **Deploying (`push`) never changes the database. Run `migrate` after schema changes.**
-- Since CLI 0.3.0 there are background tasks (`tgcloud/tasks/<name>.js`, `tasks.enqueue`) and cron schedules in `tgcloud.jsonc`; see [`docs/tasks.md`](docs/tasks.md) for the measured limits (10 enqueues per run, 32 KB input, 24 h horizon, 5 concurrent, ~30 s wall, ~3 s CPU). A task must be pushed before it can be enqueued.
+- Since CLI 0.3.0 there are background tasks (`tgcloud/tasks/<name>.js`, `tasks.enqueue`) and cron schedules in `tgcloud.jsonc`; see [`docs/tasks.md`](docs/tasks.md) for the measured limits (10 enqueues per run, 32 KB input, 24 h horizon, ~30 s wall, ~1 s CPU). A task must be pushed before it can be enqueued; deleting or renaming a task module silently drops its pending tasks.
+- **Current limits (re-measured 2026-12-22, they changed without a CLI release):** ≈ 1 s CPU per run, ≈ 3 s wall for `tgcloud run` (assume the same for handlers), ≈ 30 s wall for tasks, **< 128 MiB memory**, `fetch` ≤ 50 MiB. See [`docs/limits.md`](docs/limits.md#re-measured-on-2026-12-22-same-cli-030). Anything slow (LLM calls, several HTTP requests, big files) goes into a task.
+- **Project size:** one module ≤ 1,048,576 bytes, ≤ 300 modules, module names ≤ 64 characters with only letters, digits, `_`, `-` and `/` (no dots or spaces). One bad file name or one bad import breaks every module/run.
+- **`crypto` does not exist at module top level** (`ReferenceError: crypto is not defined` fails the deploy): call `crypto.*` inside functions. Module variables never survive between runs.
+- `crypto.subtle` is partial: SHA-1/256/512, HMAC, AES-GCM and Ed25519 work; SHA-384, RSA, ECDSA, AES-CBC, PBKDF2/HKDF do not.
 
 ## Tell the user what is not possible (do this BEFORE building)
 
-Telegram Serverless is small on purpose: no npm, no timers, no servers, 3 s CPU, ~30 s wall time per run, no WebAssembly, no `eval`, no transactions, and only a handful of Bot API calls per run. Many ideas that are easy on a normal server do not fit. Do not discover that halfway through the code.
+Telegram Serverless is small on purpose: no npm, no timers, no servers, ~1 s CPU per run, ~3 s wall time for a handler/`run` and ~30 s for a task, < 128 MiB of memory, no WebAssembly, no `eval`, no transactions, and only a handful of Bot API calls per run. Many ideas that are easy on a normal server do not fit. Do not discover that halfway through the code.
 
 1. **Check first.** After the user describes the bot and **before writing any code**, read [`docs/cannot-do.md`](docs/cannot-do.md) and [`docs/limits.md`](docs/limits.md) and compare each feature with them.
 2. **If a feature hits a limit, say so in plain words** (no jargon), in the user's language: what cannot be done, the exact limit with its number (for example "reminders can be scheduled at most 24 hours ahead"), and where it comes from (measured here, or the official documentation).
 3. **Offer the closest alternative that does work** (the table has one per row) and **ask whether to continue** with it. Do not start building until the user answers.
 4. **Do not promise anything marked ❓.** If a feature depends on an unverified row, tell the user it is untested, and offer to test it first with `tgcloud run` (a local file that is not deployed) on the user's own test bot.
-5. **Keep Bot API work per run short.** Loops of many sequential `api.*` calls die silently (cause unknown): at most ~20 calls per task or handler run, progress markers in `kv`/the DB, idempotent and resumable steps, and chained tasks (see [`docs/cannot-do.md`](docs/cannot-do.md)).
+5. **Keep Bot API work per run short.** Loops of sequential `api.*` calls die silently (cause unknown; on 2026-12-22 even chains of 20-call tasks died mid-way): a handler should make a handful of calls (≈ 5–10 fit in 3 s), a task at most ~15–20, progress markers in `kv`/the DB, idempotent and resumable steps, and chained tasks (see [`docs/cannot-do.md`](docs/cannot-do.md)).
 6. **No tricks to get around a limit.** Do not try to bypass a limit (hidden loops, splitting calls to dodge a cap, setting a webhook by hand, calling the platform in unofficial ways). Split work into chained tasks or use the alternatives listed, which are the supported ways.
 7. **If it is not in this handbook or the official page, say "I don't know"**, do not guess, and propose a small `tgcloud run` experiment on the test bot (never on a bot with real users' data).
 8. At the end, include in your report a short "Not supported / changed from your request" list, so the user knows what the final bot does **not** do.
@@ -53,7 +57,7 @@ The CLI has interactive parts. In an agent (no TTY):
 
 1. `npm create @tgcloud/bot <folder>` (or reuse an existing project).
 2. Write the code. Keep `schema.js`, handlers and endpoints small; share code in `lib/`.
-3. Test **before deploying** with `tgcloud run handlers/<name> '<json5 payload>'` — it runs your **local** files on Telegram's servers. ⚠️ It uses the **real database** of the bot and really calls the Bot API: use fake chat IDs (`chat: { id: 1 }` → the call fails with "chat not found" *after* your logic ran), and clean up any rows you create.
+3. Test **before deploying** with `tgcloud run handlers/<name> '<json5 payload>'` (it stops at ≈ 3 s wall / ≈ 1 s CPU, so test long work as a deployed task) — it runs your **local** files on Telegram's servers. ⚠️ It uses the **real database** of the bot and really calls the Bot API: use fake chat IDs (`chat: { id: 1 }` → the call fails with "chat not found" *after* your logic ran), and clean up any rows you create.
 4. If `schema.js` changed: `tgcloud migrate --local --dry-run` to see the plan, then `tgcloud migrate --local --safe` (works before pushing).
 5. `tgcloud push --no-pager`, then `tgcloud migrate --safe` if it reports pending changes.
 6. Verify: `tgcloud webhook` (must say *in sync*, `allowed updates` must list your handlers) and `curl` the Mini App URL if there is one.

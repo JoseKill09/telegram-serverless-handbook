@@ -89,3 +89,15 @@ Every deploy bumps a revision. `push` sends the revision you last synced; if the
 - `fetch` writes `.tgcloud/schedules.json`; `pull` imports schedules only into an existing `tgcloud.jsonc`.
 - The management endpoint behind `run` is rate limited: `Too many requests: retry after N`. Tasks can be enqueued only for modules that are deployed, even from `tgcloud run`.
 - Occasionally a `run` ends with a bare Node crash footer or `HTTP 500` when the isolate is killed (wall/CPU); simply retry.
+
+## Behaviour seen on 2026-12-22 (CLI 0.3.0)
+
+✅ Measured on a throw-away test bot.
+
+- **`tgcloud run` now stops at ≈ 3 s of wall time** (`Terminated: Wall timer exceeded 3002ms`) and ≈ 1 s of CPU (`Terminated: CPU timer exceeded 1003ms`). Test long work as a deployed task. Work that was already sent (an upload, a `tasks.enqueue`) is not undone by the kill.
+- `console.log` output in `run`: each argument is cut to ≈ 1,000 characters (`…[truncated]`) and only the **last 128 lines** are printed, without a warning.
+- A file with an invalid module name anywhere under `tgcloud/` (dot, space or non-ASCII in the name, more than 64 characters) makes **every** `run` fail with `✗ Invalid module name: lib/<name>`, even of other modules. `.mjs`/`.json` files under `lib/` cannot be deployed (`not in a deployed module directory`).
+- A module whose top level throws (for example uses `crypto`, which is `undefined` there) fails the push and `run` with `Module error: ReferenceError: crypto is not defined [endpoints/x:1:14]`.
+- Limits enforced by `push`: one module ≤ 1,048,576 bytes (`Module code is too long (max 1048576 bytes)`), ≤ 300 modules per bot (`Too many modules per app`; the whole push is refused). A push of ≈ 20 MB of code returned `Invalid response from server (not JSON). HTTP 500` but the server revision still advanced, so the next `push` said the server had new revisions and `fetch` also failed with HTTP 500 until the big files were replaced and `push --force` was used. Keep projects small.
+- In a folder that never synced with the bot, a `push` of named files is refused: `This bot already has 1 deployed module (revision 99), but this project has never synced with it. Run "tgcloud fetch" … or "tgcloud push --force"`. `fetch` first (it does not touch local files).
+- The management endpoint behind `run` allowed several hundred calls per hour across agents without `Too many requests` this time.

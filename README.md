@@ -29,6 +29,7 @@ Either way, **regenerate the Serverless access token in @BotFather when you are 
 | [`docs/rich-messages.md`](docs/rich-messages.md) | Rich Messages cheat sheet: every tag, buttons, limits, gotchas, fallback code |
 | [`docs/mini-apps.md`](docs/mini-apps.md) | Hosting a Mini App and calling endpoints |
 | [`docs/patterns.md`](docs/patterns.md) | Multi-user bots, testing without breaking real data, reminders and housekeeping with tasks and schedules… |
+| [`docs/porting-existing-bots.md`](docs/porting-existing-bots.md) | **Moving an existing bot to Serverless**: verdict per bot type (polls, moderation, reminders, broadcast, RSS, AI, shop, files…) from real prototypes |
 | [`docs/cannot-do.md`](docs/cannot-do.md) | **What the platform cannot do**, what to offer instead, and what is still unverified: read it before promising a feature |
 | [`docs/tasks.md`](docs/tasks.md) | Background tasks, cron schedules, `cache` and `kv`: measured limits and exact errors (CLI 0.3.0) |
 | [`docs/limits.md`](docs/limits.md) | Known limits and missing features |

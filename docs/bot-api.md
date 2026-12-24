@@ -47,6 +47,29 @@ Errors arrive as `BotApiError` with `.code` and `.description` (e.g. `400` and `
 
 Update types a handler file can be named after (`.tgcloud/capabilities.json`, `allowed_names`): all 23 classic ones (`message`, `edited_message`, `channel_post`, `edited_channel_post`, `business_connection`, `business_message`, `edited_business_message`, `deleted_business_messages`, `message_reaction`, `message_reaction_count`, `inline_query`, `chosen_inline_result`, `callback_query`, `shipping_query`, `pre_checkout_query`, `purchased_paid_media`, `poll`, `poll_answer`, `my_chat_member`, `chat_member`, `chat_join_request`, `chat_boost`, `removed_chat_boost`) plus `stopped_message_generation`, `widget_query`, `shared_widget_query`, `guest_message`, `subscription` and `managed_bot`. No classic update type is missing from that list (compared with the Bot API list known when this was written ❓).
 
+## Real test chats (2026-12-22)
+
+✅ Measured with `tgcloud run` against **a test channel** and **a test group (a forum)** where the bot is an administrator. Always read the bot's rights first (`getMe` → `getChatMember(chat, me.id)`); do not assume them.
+
+| Action | Result |
+|---|---|
+| Channel: `sendMessage` (HTML), `editMessageText`, `editMessageReplyMarkup`, `pinChatMessage` / `unpinChatMessage`, `sendPoll` + `stopPoll`, `deleteMessage` / `deleteMessages`, `copyMessage` to the group (returns `{ message_id }`), `forwardMessage` (returns the `Message` with `forward_origin`) | all worked; channel messages carry `sender_chat` and `author_signature` |
+| `setMessageReaction` by the bot on its own channel post | returns `true` even with `available_reactions: []` (whether it shows in clients ❓) |
+| Group: message with inline buttons re-edited with a tally; `sendPoll` `type: 'quiz'` (with `explanation`) + `stopPoll` (returns the counts); pin/unpin; delete | worked. Deleting twice → `400 Bad Request: message to delete not found` |
+| `createForumTopic` without the **Manage topics** right | `400 Bad Request: not enough rights to create a topic`; a message to a missing topic → `400 Bad Request: message thread not found` |
+| Sending speed | each `sendMessage` 155–290 ms (one 1,306 ms); **about 5–10 sequential sends fit in one 3 s `run`**; 49 channel messages over a few minutes gave no 429 |
+| Formatted dates | `<tg-time unix="1797980000" format="wDT">…</tg-time>` (HTML) / `![…](tg://time?unix=…&format=…)` (MarkdownV2) accepted; the message returns a `date_time` entity with `unix_time` and `date_time_format`; format grammar `r` or `w?[dD]?[tT]?`; bad format → `400 Bad Request: can't parse entities: Invalid date format used` |
+| `sendDocument` with a URL (Telegram downloads it) | 5 MiB and 20 MiB (20,971,520 B) arrived; 50 and 100 MiB → `400 Bad Request: failed to get HTTP URL content`. Several hosts failed even for 1–10 MB files with the same error (one plain-HTTP host: `wrong type of the web page content`), so a failure does not always mean "too big" |
+| Download (two `Range` requests, ≈ 1.4 s) then upload a 40,761,958-byte file from memory with `InputFile` | arrived intact (`file_size` matches). The `run` was killed at 3 s **after** the upload started and the file still arrived: a kill does not cancel a request already sent |
+| `sendPhoto` with an 11,042,508-byte PNG | `400 Bad Request: file of size 11042508 bytes is too big for a photo; the maximum size is 10485760 bytes` (a 1 MB PNG is accepted) |
+| Channel statistics | `getChatMemberCount` works; `getChat` and messages have no views or reaction counts; `getMessageStatistics` → `404 Not Found` |
+
+Not possible without a person: incoming updates (`message`, `channel_post`, `callback_query`, `poll_answer`, `chat_join_request`, `inline_query`, reactions), restricting or banning a real member, and therefore the CPU/wall limits of **deployed** handlers ❓.
+
+### Stars invoices (2026-12-22)
+
+`createInvoiceLink` with `currency: 'XTR'` and no (or empty) `provider_token` returns a `https://t.me/$…` link ✅; **two price items → `400 Bad Request: STARS_INVOICE_INVALID`** (Stars invoices take exactly one price) ✅; `refundStarPayment` with invented data → `400 Bad Request: CHARGE_ID_EMPTY`; `answerPreCheckoutQuery` with an invented id → `query is too old and response timeout expired or query ID is invalid`. A real payment was not made ❓.
+
 ## Sending files and the bandwidth quota
 
 ✅ Measured 2026-12-17 with `api.sendDocument({ chat_id: 1, document: new InputFile(bytes, …) })` (bytes in memory, fictional chat; `chat not found` therefore means the size checks passed; a 49 MiB call took ≈ 0.9 s, which suggests the bytes are sent before the chat is checked ❓):
@@ -65,3 +88,5 @@ Practical limit for a bot: one file **≤ 49.9 MiB**, and a few hundred MiB per 
 ## Silent kills in loops of Bot API calls (important)
 
 ✅ A sequence of many sequential `api.*` calls (`getMe`, `getMyCommands`) can be **killed silently at a random point**: no exception is thrown, a task leaves no trace and `tgcloud run` ends with `Invalid response from server (not JSON). HTTP 500`. Survival measured in isolation: ≤ 20 calls 10/10, 160 calls mostly (tasks 10/10, `run` 2/3, another series 1/4), 100-call tasks 3/10, loops of ≥ 400 calls 1/14. The same loop with `fetch` (150 requests, 28 s), `kv.get` (1,500) or `db` queries (2,000) survived 6/6, a CPU burn beforehand changed nothing, and progress markers in `kv` (every call or every 10) show the kill lands anywhere between the 10th and the 586th call. Cause ❓ (not the 3 s CPU limit, not the 30 s wall, not Bot API errors: none was thrown). Rules until proven otherwise: keep Bot API calls per invocation small (a handful is the normal case), write a progress marker before each batch, make each step idempotent and resumable, and never assume a task that sends N messages finished.
+
+**2026-12-22 (broadcast test):** chained tasks sending ≤ 20 `sendMessage` each (to fake chats, all `chat not found`) still died silently in the middle of a link in 3 of 4 chains, although each link lasted only ≈ 8 s and no 429 appeared ✅. Even 20 calls per run is not safe: persist progress after **every** call. See [patterns.md](patterns.md#broadcast-that-survives-silent-kills).

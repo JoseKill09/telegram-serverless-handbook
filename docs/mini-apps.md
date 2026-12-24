@@ -36,3 +36,13 @@ Telegram.WebApp.Serverless.call('getState', { page: 1 }, (err, result) => {
 - `Intl.DateTimeFormat().resolvedOptions().timeZone` gives the device time zone: a nice default for per-user time zone settings.
 - Set the menu button from the bot (`setChatMenuButton` with `web_app: { url }`) instead of asking users to configure BotFather. Without `chat_id` it becomes the default for everyone. `getChatMenuButton({})` may still return the old value for a few seconds after a change, and `type: 'default'` is reported back as `type: 'commands'`.
 - After a deploy with no Mini App file changes, `push` does **not** print the `Static:` URL; the URL is always `https://app<id>.tgcloud.ai/`.
+
+## What the hosting actually sends (measured 2026-12-22)
+
+✅ `curl` against a test bot's `https://app<id>.tgcloud.ai/`:
+
+- Static files: served by nginx over HTTP/2 with `x-robots-tag: noindex`, `referrer-policy: no-referrer`, `x-content-type-options: nosniff`, `strict-transport-security`; **no `Content-Security-Policy` and no `X-Frame-Options`**, so the page itself may load scripts and call any host that allows CORS (the browser's rules apply, not the platform's). Default `cache-control` for JS is `public, max-age=0, must-revalidate`; a missing file → 404.
+- `http://app<id>.tgcloud.ai/` redirects (301) to `https://tgcloud.ai/`, **not** to the app: always link the `https://` URL.
+- `/api/<name>`: `GET` → 405; `POST` without valid `initData` → `401 {"ok":false,"description":"Unauthorized","error_code":401,"error_type":"UNAUTHORIZED"}`, also for endpoint names that do not exist (authorization is checked first) and for a forged `Authorization: TMA …` header; a CORS preflight (`OPTIONS`) → **501** and no `Access-Control-*` headers. So endpoints can only be called by a page served from the same origin inside Telegram.
+- 🔎 `telegram-web-app.js` implements `Telegram.WebApp.Serverless.call(name, input, cb)` as `fetch('/api/' + name, { method: 'POST', headers: { Authorization: 'TMA ' + btoa(initData), 'Content-Type': 'application/json' }, body: JSON.stringify(input), credentials: 'omit' })`, and unwraps `{ ok, result }` / `{ ok: false, description, error_code, error_type, parameters }`. The relative URL is why a Mini App hosted elsewhere cannot use it.
+- An endpoint result of 2 MiB or more fails under `tgcloud run` (`Max serialized size reached`); 2,000 KB passed. Paginate. (The deployed limit was not measurable ❓.)

@@ -1,6 +1,6 @@
 # Patterns that work
 
-Tested in real bots in production on Telegram Serverless (CLI 0.2.0, published 2026-10-06; tested in November 2026).
+Tested in real bots in production on Telegram Serverless (CLI 0.2.0, published 2026-10-06; tested in November 2026). Sections marked with a date were measured later with CLI 0.3.0. For a bot-by-bot porting table see [porting-existing-bots.md](porting-existing-bots.md).
 
 ## Multi-user bots (each user has a private space)
 
@@ -18,9 +18,35 @@ Tested in real bots in production on Telegram Serverless (CLI 0.2.0, published 2
 
 ## Housekeeping and "later" work
 
-- Since CLI 0.3.0 there are real [background tasks and cron schedules](tasks.md): a schedule such as `"0 3 * * *"` (UTC, 5 fields) can run housekeeping, and `tasks.enqueue(name, input, { delay })` covers reminders up to 24 h ahead (longer reminders: re-enqueue from a daily schedule). Keep each task under ≈ 30 s wall / 3 s CPU and the input under 32 KB.
+- Since CLI 0.3.0 there are real [background tasks and cron schedules](tasks.md): a schedule such as `"0 3 * * *"` (UTC, 5 fields) can run housekeeping, and `tasks.enqueue(name, input, { delay })` covers reminders up to 24 h ahead (longer reminders: re-enqueue from a daily schedule). Keep each task under ≈ 30 s wall / ≈ 1 s CPU (since 2026-12-22) and the input under 32 KB.
 - On older CLIs, housekeeping runs **opportunistically**: e.g. `if (Math.random() < 0.05) await housekeeping()` at the end of a frequent handler.
 - Time-window rules (only between 22:00 and 08:00, weekdays…) are evaluated when the update arrives, using the user's time zone with `Intl.DateTimeFormat(…, { timeZone })`.
+
+## Atomic counters and claims without transactions (measured 2026-12-22, CLI 0.3.0)
+
+Five tasks running at the same time on one key ✅:
+
+| Pattern | Result of 5 × 200 (or 5 × 100) operations |
+|---|---|
+| `kv.incr` / `cache.incr` | exactly 1,000 |
+| `kv.get` then `kv.set` | **289 of 1,000** (71 % of updates lost); `cache` the same (281) |
+| `kv.compareAndSwap` in a retry loop | exactly 500, with 1,150 retries (≈ 2.3 per operation) |
+
+Use `incr` for counters, `add` for "only once" (`if (!await kv.add('done:'+id, 1)) return`), and a `compareAndSwap` loop for anything else. In SQL use `insert … onConflictDoNothing().returning()` or `update … where status = 'pending' returning()` and check the returned length.
+
+## Broadcast that survives silent kills
+
+Measured 2026-12-22 against fake chats: one chain of tasks sends ≈ 150 messages/min (≈ 0.4 s per `sendMessage`), three chains ≈ 450/min, and **3 of 4 chains died silently in the middle of a 20-call link** ✅ (see [bot-api.md](bot-api.md#silent-kills-in-loops-of-bot-api-calls-important)). A broadcast therefore needs:
+
+1. A per-recipient "sent" marker (`kv.add('bc:<id>:<user>', 1)` before sending, or a status column), so a restarted link never sends twice.
+2. The cursor saved **after each send**, not after each link.
+3. Each link enqueues the next one **first** (as early as possible), then sends at most ~15–20 messages.
+4. A watchdog schedule (every minute) that looks at the cursor's last update time and re-enqueues the chain if it has not moved for 2 minutes.
+5. On `BotApiError` 429, re-enqueue with `delay: e.parameters.retry_after` (no 429 was seen in these tests, so the real rates are not known ❓).
+
+## Polling an outside service instead of a webhook
+
+There is no inbound HTTP (see [cannot-do.md](cannot-do.md)). Poll from a schedule and keep it cheap with conditional requests: store the `ETag` / `Last-Modified` of the last answer in `kv` and send `If-None-Match` / `If-Modified-Since`; a `304` has no body and costs no Bot API call. Verified 2026-12-22 against a public API (200 → 304 with both headers) and an Atom feed (`ETag` only) ✅.
 
 ## Conversations in a private chat
 
